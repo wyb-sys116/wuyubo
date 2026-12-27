@@ -1,0 +1,13 @@
+# Cloudflare Pages 项目配置
+# 部署方式二选一：
+#   A. 网页端连接 GitHub 仓库（推荐，改代码自动发布），此文件的 database_id 可留占位
+#   B. 命令行部署：wrangler pages deploy .，需要把 database_id 换成你自己的真实 ID
+
+name = "azdc-forum-wuyubo"
+pages_build_output_dir = "."
+compatibility_date = "2026-01-01"
+
+[[d1_databases]]
+binding = "DB"                                  # 代码里就是 env.DB，不要改
+database_name = "azdc-forum-db"
+database_id = "请替换为你的-D1-数据库-ID"

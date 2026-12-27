@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://wyb-sys116.github.io/wuyubo/sitemap.xml
+Sitemap: https://azdc-forum-wuyubo.pages.dev/sitemap.xml

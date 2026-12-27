@@ -6,7 +6,8 @@
     <meta name="description" content="AZDC论坛 - 专业技术交流社区">
     <title>AZDC论坛 - 技术交流社区</title>
     <meta name="robots" content="index,follow">
-    <link rel="canonical" href="https://wyb-sys116.github.io/wuyubo/">
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="canonical" href="https://azdc-forum-wuyubo.pages.dev/">
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -332,7 +333,7 @@
                 </div>
                 <div class="flex justify-end space-x-3 p-6 border-t bg-gray-50 rounded-b-2xl">
                     <button onclick="closePostModal()" class="px-6 py-2 border border-gray-200 text-gray-600 rounded-lg">取消</button>
-                    <button onclick="submitPost()" class="px-6 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600">发布帖子</button>
+                    <button id="submitPostBtn" onclick="submitPost()" class="px-6 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600">发布帖子</button>
                 </div>
             </div>
         </div>
@@ -470,18 +471,54 @@
             ]
         };
 
-        function getData() {
+        // ==================== 数据层：全部走 /api 接口（Cloudflare D1） ====================
+        let postsCache = [];
+
+        function authHeaders() {
+            const h = { 'Content-Type': 'application/json' };
+            if (currentUser && currentUser.token) {
+                h['X-User'] = currentUser.username;
+                h['X-Token'] = currentUser.token;
+            }
+            return h;
+        }
+
+        async function apiGet(path) {
+            const res = await fetch(path, { headers: { 'Accept': 'application/json' } });
+            let data = {};
+            try { data = await res.json(); } catch(e) {}
+            if (!res.ok) throw new Error(data.error || ('请求失败 ' + res.status));
+            return data;
+        }
+
+        async function apiSend(method, path, body) {
+            const res = await fetch(path, {
+                method: method,
+                headers: authHeaders(),
+                body: body ? JSON.stringify(body) : undefined
+            });
+            let data = {};
+            try { data = await res.json(); } catch(e) {}
+            if (!res.ok) throw new Error(data.error || ('请求失败 ' + res.status));
+            return data;
+        }
+
+        async function refreshPosts() {
             try {
-                const raw = localStorage.getItem('azdc_data');
-                if (raw) return JSON.parse(raw);
-            } catch(e) {}
-            const fresh = JSON.parse(JSON.stringify(DEFAULT_DATA));
-            localStorage.setItem('azdc_data', JSON.stringify(fresh));
-            return fresh;
+                postsCache = await apiGet('/api/posts');
+                return true;
+            } catch (e) {
+                const box = document.getElementById('postList');
+                if (box) {
+                    box.innerHTML = '<div class="text-center py-12 text-red-400">帖子加载失败：' + e.message +
+                        '<br><span class="text-xs text-gray-400 mt-2 inline-block">请检查网络，或确认后端 /api 是否已部署、数据库是否绑定</span></div>';
+                }
+                return false;
+            }
         }
-        function saveData(data) {
-            localStorage.setItem('azdc_data', JSON.stringify(data));
-        }
+
+        // 兼容原有渲染函数：统一读缓存
+        function getData() { return { posts: postsCache }; }
         function formatTime(ts) {
             const diff = Date.now() - ts;
             const m = 60000, h = 3600000, d = 86400000;
@@ -494,11 +531,18 @@
 
         // 初始化
         document.addEventListener('DOMContentLoaded', function() {
+            checkLoginStatus();
+            const box = document.getElementById('postList');
+            if (box) box.innerHTML = '<div class="text-center py-12 text-gray-400">加载中…</div>';
+            initApp();
+        });
+
+        async function initApp() {
+            await refreshPosts();
             loadPosts();
             loadHotPosts();
             loadSidebarHotPosts();
-            checkLoginStatus();
-        });
+        }
 
         // ==================== 帖子相关 ====================
         function loadPosts() {
@@ -534,20 +578,27 @@
             `).join('');
         }
 
-        function viewPost(id) {
+        async function viewPost(id) {
             currentPostId = id;
             document.getElementById('homePage').classList.add('hidden');
             document.getElementById('boardPage').classList.add('hidden');
             document.getElementById('hotPage').classList.add('hidden');
             document.getElementById('aboutPage').classList.add('hidden');
             document.getElementById('postDetailPage').classList.remove('hidden');
+            document.getElementById('postDetail').innerHTML = '<div class="text-center py-12 text-gray-400">加载中…</div>';
 
-            const data = getData();
-            const post = data.posts.find(p => p.id == id);
-            if (!post) return;
-            post.views++;
-            saveData(data);
+            let post;
+            try {
+                post = await apiGet('/api/posts/' + id);
+            } catch (e) {
+                document.getElementById('postDetail').innerHTML =
+                    '<div class="text-center py-12 text-red-400">' + e.message + '</div>';
+                return;
+            }
+            renderPostDetail(post);
+        }
 
+        function renderPostDetail(post) {
             document.getElementById('postDetail').innerHTML = `
                 <div class="mb-4"><span class="px-3 py-1 bg-blue-100 text-blue-600 text-sm rounded-full">${post.category}</span></div>
                 <h1 class="text-2xl font-bold text-gray-800 mb-4">${post.title}</h1>
@@ -558,14 +609,30 @@
                         <div class="text-sm text-gray-400">${formatTime(post.created_at)} · ${post.views} 浏览</div>
                     </div>
                 </div>
-                <div class="text-gray-700 whitespace-pre-line leading-relaxed">${post.content}</div>
+                <div class="text-gray-700 whitespace-pre-line leading-relaxed">${renderBody(post.content)}</div>
                 <div class="flex items-center space-x-6 mt-8 pt-6 border-t">
                     <button onclick="likePost(${post.id})" class="flex items-center space-x-2 text-gray-500 hover:text-red-500"><span>👍</span><span>${post.likes}</span></button>
                     <button class="flex items-center space-x-2 text-gray-500 hover:text-blue-500"><span>🔗</span><span>分享</span></button>
                     <button class="flex items-center space-x-2 text-gray-500 hover:text-green-500"><span>⭐</span><span>收藏</span></button>
                 </div>
             `;
-            renderComments(post.commentList);
+            renderComments(post.commentList || []);
+        }
+
+        // 把正文里的 ## 标题、**加粗** 转成 HTML，其余原样保留换行
+        function renderBody(text) {
+            const esc = s => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+            return esc(text || '')
+                .split('\n')
+                .map(line => {
+                    const t = line.trim();
+                    if (/^###\s+/.test(t)) return '<h3 class="text-lg font-semibold text-gray-800 mt-6 mb-2">' + t.replace(/^###\s+/, '') + '</h3>';
+                    if (/^##\s+/.test(t)) return '<h2 class="text-xl font-semibold text-gray-800 mt-6 mb-2">' + t.replace(/^##\s+/, '') + '</h2>';
+                    if (/^#\s+/.test(t)) return '<h1 class="text-2xl font-bold text-gray-800 mt-6 mb-2">' + t.replace(/^#\s+/, '') + '</h1>';
+                    if (!t) return '<div class="h-3"></div>';
+                    return '<p class="mb-1">' + line.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>') + '</p>';
+                })
+                .join('');
         }
 
         function renderComments(comments) {
@@ -593,59 +660,56 @@
             `).join('');
         }
 
-        function submitPost() {
+        async function submitPost() {
             if (!currentUser) { alert('请先登录'); openLoginModal(); return; }
             const title = document.getElementById('postTitle').value.trim();
             const category = document.getElementById('postCategory').value;
             const content = document.getElementById('postContent').value.trim();
             if (!title || !content) { alert('请填写完整'); return; }
 
-            const data = getData();
-            data.posts.unshift({
-                id: Date.now(), title, content, category,
-                author: currentUser.username,
-                avatar: currentUser.username.charAt(0),
-                avatar_color: 'from-blue-400 to-purple-500',
-                views: 0, likes: 0, comments: 0,
-                created_at: Date.now(), commentList: []
-            });
-            saveData(data);
-            alert('发布成功！');
-            closePostModal();
-            document.getElementById('postTitle').value = '';
-            document.getElementById('postContent').value = '';
-            loadPosts(); loadSidebarHotPosts(); loadHotPosts();
+            const btn = document.getElementById('submitPostBtn');
+            if (btn) { btn.disabled = true; btn.textContent = '发布中…'; }
+            try {
+                await apiSend('POST', '/api/posts', { title: title, content: content, category: category });
+                alert('发布成功！');
+                closePostModal();
+                document.getElementById('postTitle').value = '';
+                document.getElementById('postContent').value = '';
+                await refreshPosts();
+                loadPosts(); loadSidebarHotPosts(); loadHotPosts();
+            } catch (e) {
+                alert('发布失败：' + e.message);
+            } finally {
+                if (btn) { btn.disabled = false; btn.textContent = '发布帖子'; }
+            }
         }
 
-        function submitComment() {
+        async function submitComment() {
             if (!currentUser) { alert('请先登录'); openLoginModal(); return; }
             const content = document.getElementById('commentInput').value.trim();
             if (!content) { alert('请输入评论内容'); return; }
 
-            const data = getData();
-            const post = data.posts.find(p => p.id == currentPostId);
-            if (!post) return;
-            post.commentList.unshift({
-                id: Date.now(),
-                author: currentUser.username,
-                avatar: currentUser.username.charAt(0),
-                avatar_color: 'from-blue-400 to-purple-500',
-                content, likes: 0, created_at: Date.now()
-            });
-            post.comments = post.commentList.length;
-            saveData(data);
-            document.getElementById('commentInput').value = '';
-            viewPost(currentPostId);
-            loadPosts();
+            try {
+                await apiSend('POST', '/api/posts/' + currentPostId + '/comments', { content: content });
+                document.getElementById('commentInput').value = '';
+                await viewPost(currentPostId);
+                await refreshPosts();
+                loadPosts();
+            } catch (e) {
+                alert('评论失败：' + e.message);
+            }
         }
 
-        function likePost(id) {
-            const data = getData();
-            const post = data.posts.find(p => p.id == id);
-            if (!post) return;
-            post.likes++;
-            saveData(data);
-            viewPost(id); loadPosts(); loadSidebarHotPosts(); loadHotPosts();
+        async function likePost(id) {
+            if (!currentUser) { alert('请先登录'); openLoginModal(); return; }
+            try {
+                await apiSend('POST', '/api/posts/' + id + '/like');
+                await viewPost(id);
+                await refreshPosts();
+                loadPosts(); loadSidebarHotPosts(); loadHotPosts();
+            } catch (e) {
+                alert('点赞失败：' + e.message);
+            }
         }
 
         // ==================== 热门 & 侧边栏 ====================
@@ -779,29 +843,42 @@
         function switchToRegister() { closeLoginModal(); openRegisterModal(); }
         function switchToLogin() { closeRegisterModal(); openLoginModal(); }
 
-        // ==================== 用户系统（本地版，任意账号可登录） ====================
-        function doLogin() {
+        // ==================== 用户系统（账号存在云端 D1） ====================
+        async function doLogin() {
             const username = document.getElementById('loginUsername').value.trim();
             const password = document.getElementById('loginPassword').value;
             if (!username || !password) { alert('请输入用户名和密码'); return; }
-            currentUser = { username };
-            localStorage.setItem('azdc_user', JSON.stringify(currentUser));
-            updateUserUI();
-            closeLoginModal();
+            try {
+                const r = await apiSend('POST', '/api/login', { username: username, password: password });
+                currentUser = { username: r.username, token: r.token };
+                localStorage.setItem('azdc_user', JSON.stringify(currentUser));
+                updateUserUI();
+                closeLoginModal();
+                document.getElementById('loginPassword').value = '';
+            } catch (e) {
+                alert(e.message);
+            }
         }
 
-        function doRegister() {
+        async function doRegister() {
             const username = document.getElementById('regUsername').value.trim();
             const password = document.getElementById('regPassword').value;
             const confirmPassword = document.getElementById('regConfirmPassword').value;
             if (!username || !password) { alert('请填写完整'); return; }
             if (password.length < 6) { alert('密码至少6位'); return; }
             if (password !== confirmPassword) { alert('两次密码不一致'); return; }
-            alert('注册成功！');
-            currentUser = { username };
-            localStorage.setItem('azdc_user', JSON.stringify(currentUser));
-            updateUserUI();
-            closeRegisterModal();
+            try {
+                const r = await apiSend('POST', '/api/register', { username: username, password: password });
+                currentUser = { username: r.username, token: r.token };
+                localStorage.setItem('azdc_user', JSON.stringify(currentUser));
+                alert('注册成功！');
+                updateUserUI();
+                closeRegisterModal();
+                document.getElementById('regPassword').value = '';
+                document.getElementById('regConfirmPassword').value = '';
+            } catch (e) {
+                alert(e.message);
+            }
         }
 
         function logout() {
@@ -810,10 +887,17 @@
             updateUserUI();
         }
 
-        function checkLoginStatus() {
+        async function checkLoginStatus() {
             const saved = localStorage.getItem('azdc_user');
-            if (saved) {
-                currentUser = JSON.parse(saved);
+            if (!saved) return;
+            try { currentUser = JSON.parse(saved); } catch(e) { return; }
+            updateUserUI();
+            // 后台核验 token 是否还有效，失效就静默退出
+            try {
+                await apiGet('/api/me');
+            } catch (e) {
+                currentUser = null;
+                localStorage.removeItem('azdc_user');
                 updateUserUI();
             }
         }
