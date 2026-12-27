@@ -10,4 +10,4 @@ compatibility_date = "2026-01-01"
 [[d1_databases]]
 binding = "DB"                                  # 代码里就是 env.DB，不要改
 database_name = "azdc-forum-db"
-database_id = "请替换为你的-D1-数据库-ID"
+database_id = "42316a6a-9e79-43a9-8bd0-496b6bacc802"
